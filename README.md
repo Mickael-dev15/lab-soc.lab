@@ -34,8 +34,8 @@ La zone Attaquant n'a aucun accès sortant. Seuls les flux nécessaires à chaqu
 
 | Date | Scénario | Technique MITRE | Résultat |
 |---|---|---|---|
-| 30/10/2026 | Force brute RDP sur WS01 depuis Kali | T1110.001 | Compromission détectée dans Wazuh (règles 60122, 60204, 92652) |
-| 03/11/2026 | Énumération et force brute SSH sur SRV01 | T1110.001 | Compromission du compte de test détectée dans auth.log et par script Python |
+| 30/10/2026 | Force brute RDP sur WS01 depuis Kali | T1110.001 → T1078.002 | Compromission détectée dans Wazuh (règles 60122, 60204, 92652) |
+| 03/11/2026 | Énumération et force brute SSH sur SRV01 | T1110.001 → T1078.003 | Compromission du compte de test détectée dans auth.log et par script Python |
 
 ## Contenu du dépôt
 
@@ -201,6 +201,101 @@ FW01 opérationnel, interface web accessible depuis https://10.10.10.254, snapsh
 - v2 : séparation des comptes inexistants (énumération) et existants (force brute).
 - v3 : connexions réussies et alerte quand une IP qui a échoué finit par se connecter.
 - Ce que j'ai appris en route : un bug peut produire un résultat plausible mais faux sans aucun message d'erreur. Je vérifie maintenant chaque résultat avec un calcul attendu, et je fais extraire les valeurs par le script plutôt que de les écrire en dur.
+
+---
+
+## S4 · 10/11/2026 · Cyber Kill Chain, MITRE ATT&CK et Pyramid of Pain
+
+### Ce que j'ai fait
+- Placé mes deux attaques (force brute RDP du 30/10, force brute SSH du 03/11) sur la Cyber Kill Chain, la matrice MITRE ATT&CK et la Pyramid of Pain.
+- Revu mes propres analyses avec ces trois modèles, ce qui m'a fait corriger plusieurs erreurs.
+
+### Ce que j'ai corrigé dans mon analyse
+- **Attaque RDP :** chaîne complète T1595 → T1110.001 → T1078.002 (via T1021.001). Mon premier mapping parlait de Discovery (T1046) et de Lateral Movement. C'était faux : l'attaquant n'était pas encore à l'intérieur du réseau.
+- **Attaque SSH :** T1595 → T1110.001 → T1078.003 (via T1021.004). Mon README ne citait que T1110.001, mais c'est T1078 qui décrit la compromission elle-même.
+- **Une session SSH ouverte avec un mot de passe volé n'est pas du C2.** Si l'on change le mot de passe, l'attaquant perd tout. Un vrai C2 est un canal durable, indépendant de la porte d'entrée.
+
+### Leçons
+- Avant de choisir un ID ATT&CK, je me demande : l'attaquant est-il déjà à l'intérieur ? Le même RDP relève de l'Initial Access depuis l'extérieur, et du Lateral Movement entre deux machines internes.
+- Password Guessing (T1110.001) = un compte, beaucoup de mots de passe. Password Spraying (T1110.003) = beaucoup de comptes, un mot de passe.
+- Mon script v3 détecte un comportement (haut de la Pyramid of Pain), mais il regroupe tout par adresse IP. Un attaquant qui devine le mot de passe depuis une IP et se connecte depuis une autre lui échappe. Prochaine version : relier l'échec et le succès par le compte, pas par l'IP.
+
+---
+
+## S5 · 12 au 26/11/2026 · Carte de couverture, chasse aux menaces et triage
+
+### Carte de couverture de soc.lab (ATT&CK Navigator)
+Légende : 🟩 alerte déjà obtenue dans Wazuh · 🟧 visible seulement après coup ou non testé · 🟥 invisible aujourd'hui.
+
+| Technique | Couverture | Justification |
+|---|---|---|
+| T1595 Active Scanning | 🟧 | Visible dans les journaux de FW01, qui ne remontent pas dans Wazuh |
+| T1110.001 Password Guessing | 🟧 | Prouvé côté Windows (règles 60122 et 60204), pas encore côté Linux |
+| T1110.003 Password Spraying | 🟥 | Jamais testé, et mon script ne le comprend pas |
+| T1078.002 Valid Accounts: Domain | 🟩 fragile | Succès alerté par la règle 92652, mais par une heuristique NTLM. Une connexion valide sans échec préalable passerait inaperçue |
+| T1021.004 Remote Services: SSH | 🟩 visibilité | Connexions remontées, sans distinction entre administrateur et attaquant |
+| T1098.004 SSH Authorized Keys | 🟩 corrigé le 24/11 | Voir ci-dessous (rouge avant la correction) |
+| T1070.001 Clear Windows Event Logs | 🟧 | Journaux remontés, règle attendue sur l'événement 1102, non testé |
+
+Ce que j'en retiens : **supposer n'est pas prouver** (une case n'est verte que si une alerte a déjà sonné dans mon lab) et **voir n'est pas détecter** (un événement visible mais non suspect ne protège pas).
+
+### Correction d'un angle mort : surveillance des clés SSH (24/11)
+J'ai choisi de corriger T1098.004 en premier : une seule modification de configuration, pour bloquer une persistance durable et discrète.
+- Ajout de `/home/*/.ssh` et `/root/.ssh` au module FIM de l'agent Wazuh de SRV01, en temps réel et avec le détail des changements (`realtime`, `report_changes`).
+- Test : ajout d'une ligne dans `authorized_keys`, alerte 550 reçue **6 secondes plus tard**, avec la ligne ajoutée. La suppression de la ligne est aussi détectée.
+- La règle 550 porte le tag générique T1565.001. Dans ce contexte, je la requalifie en T1098.004.
+- L'alerte 5402 (sudo) émise au même moment donne le « qui » : corréler les deux alertes reconstitue l'action complète.
+
+**Incident rencontré : l'agent refusait de redémarrer**
+- Symptôme : `wazuh-agent` en échec, et une erreur XML annoncée « line 0 » dans `ossec.log`.
+- Cause : il manquait le `>` final d'une balise que je venais d'ajouter.
+- Diagnostic : `grep -n "directories"` sur le fichier de configuration a localisé la ligne fautive.
+- Conséquence : SRV01 est resté sans surveillance pendant environ 27 minutes.
+- Leçon : sauvegarder la configuration avant de la modifier, et quand un message d'erreur est vague, chercher d'abord dans le dernier changement. En entreprise, une interruption de surveillance se consigne : pendant ce temps, il n'y a pas de données, ce qui ne veut pas dire qu'il ne s'est rien passé.
+
+### Chasse aux menaces par hypothèse (cas d'entraînement)
+- Hypothèse tirée de ma carte : « un password spraying lent a pu passer sous nos seuils ».
+- Sur un extrait d'`auth.log` fourni comme exercice, j'ai reconstitué les 5W : une tentative toutes les 4 min 30 environ (cadence d'outil automatisé), un compte compromis, puis une reconnexion par clé SSH quatre minutes plus tard, signe très probable d'une clé ajoutée (T1098.004).
+- Ce que j'avais manqué : la dernière session n'avait **aucune ligne de fermeture**. L'attaquant était peut-être encore connecté.
+- Leçons : associer chaque ouverture de session à sa fermeture (par le PID) ; distinguer ce que j'observe de ce que j'en déduis ; respecter l'ordre de réponse : couper l'accès, préserver les preuves, éradiquer, puis élargir la recherche.
+
+### Triage d'alerte
+- Verdicts : vrai positif, faux positif, faux négatif, et **vrai positif bénin** (règle correcte, activité autorisée).
+- Mon test pour ne plus confondre : l'événement décrit par la règle a-t-il réellement eu lieu ? Si oui, ce n'est jamais un faux positif.
+- Sévérité = impact potentiel × confiance. Une escalade contient des faits vérifiés (heures avec fuseau, machines, comptes, IP, identifiants d'alertes), puis des hypothèses présentées comme telles.
+- Recommandation pour mon lab : les comptes `ubuntu` et `server` sont génériques. Je crée des comptes nominatifs pour que chaque alerte dise qui a agi.
+
+---
+
+## S6 · 01 au 04/12/2026 · Analyse de trafic : beaconing, DNS, HTTP et tcpdump
+
+### Ce que j'ai fait
+- Évaluation du mois 1 validée.
+- Exercices sur des cas d'entraînement : reconnaître un beaconing de C2 (régularité, taille constante, IP sans requête DNS préalable), un DGA (rafales de NXDOMAIN), un tunneling DNS (sous-domaines encodés en hexadécimal, requêtes TXT), un résolveur DNS externe, et un C2 HTTP (IP brute, User-Agent falsifié, faux `.jpg` exécutable).
+- Captures avec `tcpdump` sur SRV01 (filtres BPF), puis analyse dans Wireshark sur KALI01.
+
+### Ce que j'ai observé dans mon lab
+- **Scan SYN de nmap sur le port 22 :** SYN → SYN-ACK → RST. La connexion n'est jamais établie, donc `sshd` ne l'écrit pas dans `auth.log`. Seule la capture réseau voit ce scan.
+- **Signature de l'outil :** le paquet SYN de nmap annonce une fenêtre de 1024 avec une seule option, alors qu'un vrai client `ssh` annonce 64240 avec plusieurs options. C'est un artefact réseau au sens de la Pyramid of Pain.
+- **Port 80 :** aucun paquet n'arrive sur SRV01 et nmap affiche « filtered ». C'est la preuve que FW01 jette le paquet en amont. Une capture sur la cible ne voit pas ce qu'un pare-feu a bloqué avant elle.
+- **Session SSH :** les bannières de version circulent en clair (client OpenSSH sous Debian, serveur OpenSSH sous Ubuntu), puis tout est chiffré à partir de l'échange de clés. Ni le nom d'utilisateur ni le mot de passe ne sont visibles : pour le compte et le résultat, il faut `auth.log`. Capture réseau et journaux se complètent.
+
+### Incidents rencontrés
+
+**1. Une heure d'écart entre KALI01 et SRV01**
+- Symptôme : le même scan horodaté 19:20 sur SRV01 et 20:20 sur KALI01.
+- Diagnostic : SRV01 est synchronisé sur un serveur NTP public avec un écart de 18 ms, donc il est à l'heure. KALI01 n'a aucun accès NTP (zone isolée) et lit son horloge matérielle, fournie en heure locale par VMware, comme si elle était en UTC. Il avançait donc d'une heure.
+- Correction : `timedatectl set-local-rtc 1`.
+- Leçon : pour savoir quelle horloge croire, je vérifie la source de temps et l'écart, pas l'heure qui « semble » juste. Et « synchronisé » veut dire « d'accord avec ma source », pas forcément « à l'heure ». Avant toute chronologie d'incident, je note l'écart de chaque source.
+
+**2. Erreurs de frappe**
+- Symptômes : `10.10.99.1O` (lettre O au lieu du zéro), interface `en32` au lieu de `ens32`, `scp` sans destination.
+- Leçon : utiliser la complétion avec la touche Tab et relire la ligne avant d'appuyer sur Entrée. En production, une seule faute de frappe dans une règle de pare-feu peut couper un site.
+
+### À faire
+- Tester l'effacement du journal Sécurité sur WS01 pour prouver T1070.001.
+- Exporter la carte ATT&CK Navigator en JSON et l'ajouter au dépôt.
+- Créer des comptes nominatifs sur SRV01 et SIEM01.
 
 ---
 
