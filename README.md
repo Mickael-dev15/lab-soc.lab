@@ -41,6 +41,7 @@ La zone Attaquant n'a aucun accès sortant. Seuls les flux nécessaires à chaqu
 
 - `README.md` : ce journal, séance par séance
 - `scripts/` : mes scripts d'analyse
+- `writeups/` : mes analyses d'incidents détaillées
 
 ---
 
@@ -273,6 +274,7 @@ J'ai choisi de corriger T1098.004 en premier : une seule modification de configu
 - Évaluation du mois 1 validée.
 - Exercices sur des cas d'entraînement : reconnaître un beaconing de C2 (régularité, taille constante, IP sans requête DNS préalable), un DGA (rafales de NXDOMAIN), un tunneling DNS (sous-domaines encodés en hexadécimal, requêtes TXT), un résolveur DNS externe, et un C2 HTTP (IP brute, User-Agent falsifié, faux `.jpg` exécutable).
 - Captures avec `tcpdump` sur SRV01 (filtres BPF), puis analyse dans Wireshark sur KALI01.
+- **Labo noté :** analyse complète d'une capture d'incident (faux JPEG exécutable, DGA, C2 HTTP, exfiltration). Voir le write-up [writeups/S6-analyse-pcap.md](writeups/S6-analyse-pcap.md).
 
 ### Ce que j'ai observé dans mon lab
 - **Scan SYN de nmap sur le port 22 :** SYN → SYN-ACK → RST. La connexion n'est jamais établie, donc `sshd` ne l'écrit pas dans `auth.log`. Seule la capture réseau voit ce scan.
