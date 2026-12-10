@@ -301,6 +301,24 @@ J'ai choisi de corriger T1098.004 en premier : une seule modification de configu
 
 ---
 
+## S7 · 08 et 10/12/2026 · Python n°2 : fonctions, regex, JSON et détecteur multi-angles
+
+### Ce que j'ai fait
+- Écrit mes premières fonctions (`extraire_ip`, `extraire_compte`), puis une fonction `analyser` basée sur une expression régulière qui extrait six champs d'une ligne sshd et écarte d'office les lignes sudo.
+- Lu les vraies alertes JSON de Wazuh avec Python (`json`, `Counter`, `datetime` avec le fuseau `%z`).
+- Écrit `detecteur.py`, qui surveille trois angles : force brute par IP (R1), password spraying par nombre de comptes dans une fenêtre de 10 minutes (R2), compromission par compte quelle que soit l'IP (R3).
+
+### Ce que j'ai découvert sur ma v3
+- **Un bug silencieux :** `mots[-4]` prenait le port au lieu de l'IP sur une connexion par clé SSH (`Accepted publickey … ssh2: ED25519 SHA256:…`). Résultat plausible, aucun message d'erreur.
+- **Un faux négatif :** la v3 reliait échecs et succès par l'IP. Si l'attaquant devine le mot de passe depuis une IP et se connecte depuis une autre, elle affiche « OK ». R3 relie par le **compte**, et détecte cette compromission.
+
+### Validation
+- Sur un journal fictif de quatre scénarios (`scripts/auth_test.log`) : les quatre détections attendues, et aucune alerte sur la faute de frappe légitime.
+- Sur la copie de mon attaque réelle du 03/11 : R1 trouve les mêmes 29 échecs que la v3 (validation croisée) et R3 retrouve la compromission de `marie`.
+- R2 s'est aussi déclenchée sur mon attaque hydra, qui était pourtant du guessing (environ 5 essais par compte). Leçon : un seuil déclenche sur un indicateur observable, il ne prouve pas la technique. Piste d'amélioration : exiger au plus 2 échecs par compte en moyenne pour parler de spraying.
+
+---
+
 ## Scripts
 
 ### analyse_ssh_v3.py
@@ -312,4 +330,14 @@ Script Python qui analyse un fichier auth.log (Ubuntu) et produit :
 Testé dans mon lab soc.lab après une attaque simulée depuis Kali (hydra) : le script a détecté la compromission du compte de test « marie ».
 
 Utilisation : `python3 analyse_ssh_v3.py` (avec auth.log dans le même dossier).
+
+### detecteur.py (avec fonctions.py)
+Détecteur multi-angles des attaques SSH dans un fichier auth.log :
+- **R1, force brute** (T1110.001) : au moins 5 échecs depuis une même IP ;
+- **R2, password spraying** (T1110.003) : au moins 5 comptes différents visés par une même IP en moins de 10 minutes ;
+- **R3, compromission probable** : un succès précédé d'au moins 3 échecs sur le même compte en 30 minutes, quelle que soit l'IP.
+
+Il corrige deux limites de la v3 : l'extraction de l'IP par position, et la corrélation par IP au lieu du compte.
+
+Utilisation : `python3 detecteur.py auth_test.log` (fichier `fonctions.py` dans le même dossier). Le fichier `auth_test.log` est un journal fictif d'entraînement.
 
